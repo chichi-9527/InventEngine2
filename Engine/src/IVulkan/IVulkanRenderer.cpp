@@ -1,4 +1,4 @@
-#include "IVulkan/IVulkanRenderer.h"
+﻿#include "IVulkan/IVulkanRenderer.h"
 
 #include "IVulkan/VulkanConfig.h"
 #include "IVulkan/VulkanBase.h"
@@ -105,7 +105,7 @@ namespace INVENT
 		if (!IVulkanTexture2DManagement::Instance().Init() ||
 			!IVulkanGlobalMaterial::Instance().Init() ||
 			!IVulkanGlobalVerticesIndices::Instance().Init() ||
-			!InstanceBuffer::Init())
+			!InstanceBuffer::Instance().Init())
 		{
 			return false;
 		}
@@ -237,7 +237,7 @@ namespace INVENT
 			}
 			_write_buffer_binding(_set0[i], 0, _ubo_buffers[i].buffer, true);		// ubo
 			_write_buffer_binding(_set0[i], 1, _point_light_buffers[i].buffer, false);		// 灯光 
-			_write_buffer_binding(_set0[i], 2, InstanceBuffer::GetBuffer(), false);	// 实例
+			_write_buffer_binding(_set0[i], 2, InstanceBuffer::Instance().GetBuffer(), false);	// 实例
 			_write_buffer_binding(_set0[i], 3, _draw_count_and_indirect_buffers[i].buffer, false);		// 间接命令
 			// binding 4: 每帧 BindMipFeedback 写
 			_write_buffer_binding(_set0[i], 5, _mouse_back_buffers[i].buffer, false); // 
@@ -975,7 +975,7 @@ namespace INVENT
 		testMaterial.DiffuseTextureId = static_cast<uint16_t>(_test_texture_slot);
 		testMaterial.textureReadyFlags = IMaterialTextureHasFlag::HasBitDeffuse;
 		auto mHandle = IVulkanGlobalMaterial::Instance().AddMaterial(testMaterial);
-		InstanceBuffer::InstanceData testData{};
+		IVulkan::InstanceData testData{};
 		testData.Model = { 1.0f };
 		testData.VertexAddress = gviHandle.vertexAddress;
 		testData.IndexAddress = gviHandle.indexAddress;
@@ -984,12 +984,12 @@ namespace INVENT
 		testData.AABBExtent = { 0.5f,0.5f,0.5f,0.0f };
 		testData.ObjectID = 2;
 		testData.LevelID = 0;
-		testData.InstanceOptionFlags |= InstanceBuffer::InstanceOptionFlag::ShowInstance;
+		testData.InstanceOptionFlags |= IVulkan::InstanceOptionFlag::ShowInstance;
 		if (gviHandle.use32BitIndex)
 		{
-			testData.InstanceOptionFlags |= InstanceBuffer::InstanceOptionFlag::Use32BitIndex;
+			testData.InstanceOptionFlags |= IVulkan::InstanceOptionFlag::Use32BitIndex;
 		}
-		auto instanceHandle = InstanceBuffer::AddInstanceData(testData);
+		auto instanceHandle = InstanceBuffer::Instance().AddInstanceData(testData);
 		
 		return true;
 	}
@@ -1126,7 +1126,7 @@ namespace INVENT
 		// 脏材质上传 + 读屏障
 		IVulkanGlobalMaterial::Instance().FlushDirtyMaterials(cmd, frameindex);
 		// 实例刷新
-		InstanceBuffer::FlushBuffer();
+		InstanceBuffer::Instance().FlushBuffer();
 
 		// 5) mip 反馈 CS
 		vkCmdFillBuffer(cmd, _draw_count_and_indirect_buffers[frameindex].buffer,
@@ -1148,7 +1148,7 @@ namespace INVENT
 			sizeof(IVulkan::PushConstants),
 			&pushConstants);
 		// 
-		auto instanceNeedCount = InstanceBuffer::GetUsedHighWaterMark(0);
+		auto instanceNeedCount = InstanceBuffer::Instance().GetUsedHighWaterMark(0);
 		//INVENT_LOG_DEBUG(std::format("[renderer debug] instanceNeedCount: {}.", instanceNeedCount));
 		vkCmdDispatch(cmd, (instanceNeedCount + 63) / 64, 1, 1);
 		texMgmt.RecordMipFeedbackCopy(cmd, frameindex);	// compute->transfer 屏障 + 拷贝 readback
@@ -1506,7 +1506,7 @@ namespace INVENT
 	void IVulkanRenderer::Shutdown()
 	{
 		_clear();
-		InstanceBuffer::Destroy();
+		InstanceBuffer::Instance().Destroy();
 		IVulkanGlobalVerticesIndices::Instance().Destroy();
 		IVulkanGlobalMaterial::Instance().Clear();
 		IVulkanTexture2DManagement::Instance().Clear();		// 内部会冲刷帧延迟销毁环
