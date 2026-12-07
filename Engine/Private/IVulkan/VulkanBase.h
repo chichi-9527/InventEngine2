@@ -170,6 +170,7 @@ namespace INVENT
 		void UseVmaDestroyImage(VkImage image);
 		bool UseVmaInvalidateAllocationBuffer(VkBuffer buffer);
 		bool UseVmaFlushAllocationBuffer(VkBuffer buffer);
+		bool UseVmaFlushAllocationBuffer(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size);
 		bool UseVmaFlushAllocationImage(VkImage buffer);
 		VkImageView CreateImageView(VkImage image,
 			VkFormat format,

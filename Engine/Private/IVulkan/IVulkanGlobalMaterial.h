@@ -26,15 +26,22 @@ namespace INVENT
 	};
 	enum IMaterialAttributeFlag : std::uint16_t
 	{
-		UnDefined = 0,
+		Attribute_UnDefined = 0,
 		Metal = 1,
 		NonMetal = 2,
+	};
+
+	enum IMaterialBucketFlag : std::uint32_t
+	{
+		Bucket_UnDefined = 0,
+		Opaque,
+		transparent
 	};
 
 	struct Material
 	{
 		// 材质属性 IMaterialAttributeFlag
-		std::uint16_t MaterialAttribute = IMaterialAttributeFlag::UnDefined;
+		std::uint16_t MaterialAttribute = IMaterialAttributeFlag::Attribute_UnDefined;
 		// 贴图标记（是否准备好）
 		std::uint16_t textureReadyFlags = IMaterialTextureHasFlag::HasBitAllNotHas;
 
@@ -58,7 +65,7 @@ namespace INVENT
 		// 当纹理均视为漫反射贴图时，表示8张纹理的权重（0-255）, 所有权重之和为 255
 		std::uint8_t diffuseTextureWeights[8] = { 255,0,0,0,0,0,0,0 };
 
-		std::uint8_t padding[4];
+		std::uint32_t bucketFlag = IMaterialBucketFlag::Bucket_UnDefined;
 	};
 	static_assert(sizeof(Material) == 32);
 	// shader 侧 Material 布局必须与此逐字节一致 (BDA 裸指针加载不受 std430 对齐约束, 全靠两侧声明一致)

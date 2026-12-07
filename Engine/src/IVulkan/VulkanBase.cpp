@@ -1602,6 +1602,22 @@ namespace INVENT
 		return true;
 	}
 
+	bool IVulkanBase::UseVmaFlushAllocationBuffer(VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size)
+	{
+		std::shared_lock<std::shared_mutex> lock(BufferCacheMutex);
+
+		auto iter = MapBufferAllocation->find(reinterpret_cast<std::uint64_t>(buffer));
+		if (iter != MapBufferAllocation->end())
+		{
+			if (VkResult result = vmaFlushAllocation(vmaAllocator, iter->second, offset, size))
+			{
+				INVENT_LOG_FATAL("[VulkanBase] Failed to flush buffer allocation! ");
+				return false;
+			}
+		}
+		return true;
+	}
+
 	bool IVulkanBase::UseVmaFlushAllocationImage(VkImage buffer)
 	{
 		std::shared_lock<std::shared_mutex> lock(ImageCacheMutex);

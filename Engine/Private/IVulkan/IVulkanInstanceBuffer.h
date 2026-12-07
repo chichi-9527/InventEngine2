@@ -13,6 +13,7 @@
 #include <vector>
 #include <shared_mutex>
 #include <concepts>
+#include <atomic>
 
 namespace IVulkan
 {
@@ -72,6 +73,14 @@ namespace INVENT
 	template<typename Ty_Data, typename Derived>
 	class InstanceBufferBase 
 	{
+		struct alignas(8) DirtyRange {
+			uint32_t startIndex = UINT32_MAX;
+			uint32_t endIndex = 0;
+
+			bool isDirty() const { return startIndex < endIndex; }
+		};
+		static_assert(std::atomic<DirtyRange>::is_always_lock_free, "Must be lock-free!");
+
 	public:
 		using BatchHandle = std::uint32_t;
 		constexpr static std::uint32_t IIBHANDLE_INVALID = UINT32_MAX;
@@ -97,18 +106,18 @@ namespace INVENT
 		/// batch_index = 0 代表預設批次然后顺延
 		/// </param>
 		/// <returns></returns>
-		bool Init(std::uint32_t default_batch_num = 1024)
+		bool Init(std::uint32_t default_batch_num = 1024u * 512u, std::uint32_t max_instance_num = IVulkan::EXPECTED_INSTANCE_SIZE)
 		{
 			if (_is_valid) return false;
 
 			// calculate buffer size
 			std::uint32_t maxInstanceNum = static_cast<uint32_t>(uint64_t{ IVulkan::MaxSSBORange } / sizeof(Ty_Data));
-			_current_instance_num = std::min(IVulkan::EXPECTED_INSTANCE_SIZE, maxInstanceNum);
+			_current_instance_num = std::min(max_instance_num, maxInstanceNum);
 			INVENT_LOG_INFO(std::format("[InstanceBuffer] Max instance num: {}.", _current_instance_num));
 
 			if (default_batch_num > _current_instance_num)
 			{
-				INVENT_LOG_ERROR("[InstanceBuffer] default batches too big.");
+				INVENT_LOG_ERROR("[InstanceBuffer] default batch too big.");
 				return false;
 			}
 
@@ -250,6 +259,7 @@ namespace INVENT
 				auto dstPtr = reinterpret_cast<Ty_Data*>(_mapped_data) + gIndex;
 				memcpy(dstPtr, &data, sizeof(Ty_Data));
 			}
+			markDirty(gIndex);
 
 			Handle handle = { batch_index, ihandle };
 			return handle;
@@ -268,6 +278,7 @@ namespace INVENT
 				auto dstPtr = reinterpret_cast<Ty_Data*>(_mapped_data) + gIndex;
 				memcpy(dstPtr, &data, sizeof(Ty_Data));
 			}
+			markDirty(gIndex);
 		}
 		void FreeInstanceData(Handle handle)
 		{
@@ -283,18 +294,42 @@ namespace INVENT
 				reinterpret_cast<Ty_Data*>(_mapped_data)[gIndex].ObjectID = 0;
 			}
 			batch->_valids.SetValue<false>(handle.ihandle);
+			markDirty(gIndex);
 		}
 
 		void FlushBuffer()
 		{
-			if (!IVulkanBase::Base().UseVmaFlushAllocationBuffer(_ssbo))
+			DirtyRange range = _dirty_range.exchange(DirtyRange{}, std::memory_order_acquire);
+			if (range.isDirty())
 			{
-				throw std::runtime_error("failed to flush instance buffer!");
+				VkDeviceSize offset = static_cast<VkDeviceSize>(range.startIndex) * sizeof(Ty_Data);
+				VkDeviceSize size = static_cast<VkDeviceSize>(range.endIndex - range.startIndex) * sizeof(Ty_Data);
+				if (!IVulkanBase::Base().UseVmaFlushAllocationBuffer(_ssbo, offset, size))
+				{
+					throw std::runtime_error("failed to flush instance buffer!");
+				}
 			}
+			
 		}
 
 		VkBuffer GetBuffer() { return _ssbo; }
 		VkDeviceAddress GetDeviceAddress() { return _address; }
+
+	protected:
+		void markDirty(uint32_t gIndex)
+		{
+			DirtyRange expected = _dirty_range.load(std::memory_order_relaxed);
+			DirtyRange desired{};
+			do
+			{
+				desired.startIndex = std::min(expected.startIndex, gIndex);
+				desired.endIndex = std::max(expected.endIndex, gIndex + 1);
+			} while (!_dirty_range.compare_exchange_weak(
+				expected, desired,
+				std::memory_order_acq_rel, // 成功：確保資料寫入已完成
+				std::memory_order_relaxed  // 失敗：重新讀取即可
+			));
+		}
 
 	protected:
 		VkBuffer _ssbo = VK_NULL_HANDLE;
@@ -304,6 +339,9 @@ namespace INVENT
 		uint32_t _current_instance_num{ 0 };
 		uint32_t _offset{ 0 };
 		uint32_t _no_team_instance_num{ 0 };
+
+		// flush data
+		std::atomic<DirtyRange> _dirty_range{};
 
 		bool _is_valid{ false };
 
