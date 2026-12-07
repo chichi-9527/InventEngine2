@@ -84,6 +84,18 @@ namespace INVENT
 		return RunStdPath;
 	}
 
+	IMemPool* IEngineTools::GetMemPoolPool()
+	{
+		static IMemPool* p = []() {
+			IMemPool::MemClassCounts counts{};
+			counts.BlockCountByte1024 = 1024;
+			counts.BlockCountByte2048 = 1024;
+			counts.BlockCountGeneral = 3;
+			return IMemPool::CreatePool(counts);
+			}();
+		return p;
+	}
+
 	IEngineTools& IEngineTools::Instance()
 	{
 		static IEngineTools t;
@@ -127,16 +139,12 @@ namespace INVENT
 
 	void IEngineTools::_init_mem_pools()
 	{
-		IMemPool::MemClassCounts counts{};
-		counts.BlockCountByte1024 = 1024;
-		counts.BlockCountByte2048 = 1024;
-		counts.BlockCountGeneral = 3;
-		_gobal_memory_pool = IMemPool::CreatePool(counts);
+		
 	}
 
 	void IEngineTools::_clear_mem_pools()
 	{
-		IMemPool::DestroyPool(_gobal_memory_pool);
+		//IMemPool::DestroyPool(_gobal_memory_pool);
 	}
 
 }

@@ -32,6 +32,8 @@ namespace INVENT
 			return static_cast<uint32_t>(std::floor(std::log2(std::max(width, height)))) + 1;
 		}
 
+		static IMemPool* GetMemPoolPool();
+
 		static IEngineTools& Instance();
 
 		void Init();
@@ -39,7 +41,6 @@ namespace INVENT
 
 		IThreadPool* GetTextureWorkThreadPool() const { return __texture_work_thread_pool; }
 		IThreadPool* GetAllocatorThreadPool() const { return _allocator_thread_pool; }
-		IMemPool* GetMemPoolPool() const { return _gobal_memory_pool; }
 
 	private:
 		void _init_threadpools();
@@ -50,6 +51,5 @@ namespace INVENT
 	private:
 		IThreadPool* __texture_work_thread_pool = nullptr;
 		IThreadPool* _allocator_thread_pool = nullptr;
-		IMemPool* _gobal_memory_pool = nullptr;
 	};
 }
