@@ -94,4 +94,6 @@ target_link_libraries(Engine
     PRIVATE BulletDynamics
     PRIVATE BulletCollision
     PRIVATE LinearMath
+
+    PRIVATE SlangCompiler
 )
