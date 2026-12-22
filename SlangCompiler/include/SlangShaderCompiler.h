@@ -114,7 +114,7 @@ namespace INVENT
 			// 字符串在 CreateSession 调用期间必须有效。
 			std::vector<std::pair<const char*, const char*>> moduleNamePath;
 
-			CompilerOptions compilerOptions;
+			CompilerOptions compilerOptions{};
 		};
 
 		struct ConformanceTypeData
