@@ -35,6 +35,10 @@ namespace INVENT
 
             void Clear()
             {
+                for (auto& m : modules)
+                {
+                    m.module.setNull();
+                }
                 modules.clear();
                 session.setNull();
                 targets = ShaderCompiler::SPV;
@@ -498,8 +502,8 @@ namespace INVENT
                 return SessionHandleInvalid;
             }
 
-            Slang::ComPtr<slang::IModule> moduleOwner;
-            moduleOwner.attach(loadedModule); // 接管 slang_loadModuleFromIRBlob 返回的引用
+            // 加载接口返回的是由会话持有的借用指针，通过构造函数增加一份引用。
+            Slang::ComPtr<slang::IModule> moduleOwner(loadedModule);
             newSession.modules.push_back({ moduleName, std::move(moduleOwner) });
         }
 
@@ -602,8 +606,8 @@ namespace INVENT
             return Fail(CompilerResult::ErrorReadSource, std::move(message));
         }
 
-        Slang::ComPtr<slang::IModule> mainModule;
-        mainModule.attach(mainModuleRaw);
+        // loadModuleFromSourceString 返回借用指针，不能直接 attach 接管。
+        Slang::ComPtr<slang::IModule> mainModule(mainModuleRaw);
 
         // 模块阶段只生成可在之后会话中加载的序列化产物。
         if (info.type == ShaderType::Module)
