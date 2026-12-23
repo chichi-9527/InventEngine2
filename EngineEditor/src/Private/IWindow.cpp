@@ -51,6 +51,7 @@ namespace INVENT
 			INVENT_LOG_ERROR("[IWindow] Failed to create a glfw window!");
 			return false;
 		}
+		glfwHideWindow(_glfw_window);
 
 		glfwSetWindowUserPointer(_glfw_window, this);
 
