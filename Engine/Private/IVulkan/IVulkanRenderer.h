@@ -1,7 +1,8 @@
-#pragma once
+﻿#pragma once
 
 #include "ImguiConfig.h"
 #include "FuncDef.h"
+#include "IVulkan/IPipelineManager.h"
 
 #include <vulkan/vulkan.h>
 
@@ -15,16 +16,7 @@ namespace INVENT
 	template<typename T>
 	class IMemPoolAllocatorOnlyFixedBlock;
 
-	enum IRendererPipelineType : std::uint32_t
-	{
-		PipelineLoading = 0,
-		PipelineComputeGeneral,
-		PipelineComputeReturnObjectID,
-		PipelineMainOpaque,
-		PipelinePostProcessing,
-
-		PipelineCount
-	};
+	class IThreadPool;
 
 	/*
 	* 渲染流程 (渲染线程独占, 每帧三段式):
@@ -79,11 +71,13 @@ namespace INVENT
 		static bool Init();
 		static void Shutdown();
 
+		static void StartCompileThread();
+
 		static void BeginRender(std::uint32_t frameindex);
 		static void RenderFrame(std::uint32_t frameindex);
 		static void EndRender();
 
-		static void UpdatePipeline(IRendererPipelineType type, VkPipeline pipeline);
+		static void DestroyPipeline(VkPipeline pipeline);
 
 		static void SetMainRTExtent(std::uint32_t width, std::uint32_t height);
 		static void SetImguiNewFrameFunc(IImgui::ImguiNewFrameFunc func) { _imgui_new_frame_func = func; _use_imgui = true; }
@@ -99,7 +93,12 @@ namespace INVENT
 		static bool _init_buffers();			// ubo +  ssbo
 		static bool _init_descriptor_sets();	// set0 x 帧数 (一个 set 含全部 binding!)
 		static bool _init_frames();			// fence/semaphore/命令缓冲
-		static bool _init_pipelines();		// 测试图形管线 + 反馈计算管线
+		// 初始化基础管线
+		// 线性编译和创建基础管线
+		static bool _init_base_pipelines();
+		// 初始化管线，基本上所有管线都在此处初始化
+		// 添加编译/创建队列，异步
+		static bool _init_pipelines();
 		static bool _init_test_resources();	// 全局采样器 + set1 + 测试纹理
 		static void _record_image_barrier_auto(VkCommandBuffer cmd, VkImage image,
 			VkImageLayout dst_layout,
@@ -110,7 +109,7 @@ namespace INVENT
 		static void _read_and_callback_mouseback(std::uint32_t frame_index);
 		static bool _recreate_swapchain();
 		static bool _recreate_mainRTs();
-		static bool _is_pipeline_ok(IRendererPipelineType pipeline, const IRendererPipelineType* pre, std::uint32_t pre_count);
+		
 		static void _update_pipelines();
 		// 离屏渲染imageview延迟销毁
 		static bool _flush_destroy_queue();
@@ -118,11 +117,18 @@ namespace INVENT
 
 	private:
 		// 管线管理相关
-		inline static std::array<VkPipeline, static_cast<size_t>(IRendererPipelineType::PipelineCount)> _pipelines{ VK_NULL_HANDLE };
-		inline static std::vector<std::pair<IRendererPipelineType, VkPipeline>> _pipelines_updates;
-		inline static std::mutex _pipelines_updates_mutex;
+
+		inline static IThreadPool* _pipeline_compile_thread = nullptr;
+		
+		// default pipeline flow
+		inline static PipelineFlowHandle _default_flow_handle{ PIPELINE_MANAGER_HANDLE_INVALID };
 		inline static std::uint32_t _is_main_renderer_ready{ 0 };
 		inline static std::uint32_t _is_post_processing_renderer_ready{ 0 };
+
+
+		// 管线延迟销毁
+		inline static std::vector<VkPipeline> _pipeline_destroy_queue;
+		inline static std::mutex _pipelines_destroy_mutex;
 
 		inline static std::vector<VkFence> _frame_fences;
 		inline static std::vector<VkSemaphore> _acquire_semaphores;	// 每帧槽

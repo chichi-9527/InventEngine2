@@ -976,17 +976,33 @@ namespace INVENT
 	{
 		std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
 
+		bool hasSpec{ false };
 		// shader 特化常数
-		std::vector<VkSpecializationMapEntry> specMapEntries(1);
-		specMapEntries[0].constantID = 0;
-		specMapEntries[0].offset = offsetof(SpecializationData, BlendMode);
-		specMapEntries[0].size = sizeof(int);
-
+		std::vector<VkSpecializationMapEntry> specMapEntries;
+		std::vector<std::int32_t> specValues;
 		VkSpecializationInfo specInfo{};
-		specInfo.mapEntryCount = config.SpecCount;
-		specInfo.pMapEntries = specMapEntries.data();
-		specInfo.dataSize = sizeof(SpecializationData);
-		specInfo.pData = &config.SpecData;
+
+		if (!config.SpecDatas.empty())
+		{
+			size_t i{ 0 };
+			for (auto& pair : config.SpecDatas)
+			{
+				auto& specMapEntry = specMapEntries.emplace_back();
+				specMapEntry.constantID = pair.first;
+				specMapEntry.offset = static_cast<std::uint32_t>(i * sizeof(std::int32_t));
+				specMapEntry.size = sizeof(std::int32_t);
+
+				specValues.push_back(pair.second);
+
+				++i;
+			}
+			hasSpec = true;
+
+			specInfo.mapEntryCount = static_cast<std::uint32_t>(specMapEntries.size());
+			specInfo.pMapEntries = specMapEntries.data();
+			specInfo.dataSize = specValues.size() * sizeof(std::int32_t);
+			specInfo.pData = specValues.data();
+		}
 
 		// 頂點階段
 		VkPipelineShaderStageCreateInfo vertStageInfo{};
@@ -994,7 +1010,7 @@ namespace INVENT
 		vertStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
 		vertStageInfo.module = config.VertexShader;
 		vertStageInfo.pName = "main";
-		vertStageInfo.pSpecializationInfo = nullptr; // VS 通常不需要材質的特化常量
+		vertStageInfo.pSpecializationInfo = hasSpec ? &specInfo : nullptr;
 		shaderStages.push_back(vertStageInfo);
 
 		if (config.FragmentShader != VK_NULL_HANDLE)
@@ -1004,7 +1020,7 @@ namespace INVENT
 			fragStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
 			fragStageInfo.module = config.FragmentShader;
 			fragStageInfo.pName = "main";
-			fragStageInfo.pSpecializationInfo = &specInfo;
+			fragStageInfo.pSpecializationInfo = hasSpec ? &specInfo : nullptr;
 			shaderStages.push_back(fragStageInfo);
 		}
 
@@ -1158,15 +1174,45 @@ namespace INVENT
 		return graphicsPipeline;
 	}
 
-	VkPipeline IVulkanBase::CreateComputePipeline(VkShaderModule compute_shader)
+	VkPipeline IVulkanBase::CreateComputePipeline(VkShaderModule compute_shader, const std::vector<std::pair<std::uint32_t, std::int32_t>>& SpecDatas)
 	{
 		if (compute_shader == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+
+		bool hasSpec{ false };
+		// shader 特化常数
+		std::vector<VkSpecializationMapEntry> specMapEntries;
+		std::vector<std::int32_t> specValues;
+		VkSpecializationInfo specInfo{};
+
+		if (!SpecDatas.empty())
+		{
+			size_t i{ 0 };
+			for (auto& pair : SpecDatas)
+			{
+				auto& specMapEntry = specMapEntries.emplace_back();
+				specMapEntry.constantID = pair.first;
+				specMapEntry.offset = static_cast<std::uint32_t>(i * sizeof(std::int32_t));
+				specMapEntry.size = sizeof(std::int32_t);
+
+				specValues.push_back(pair.second);
+
+				++i;
+			}
+			hasSpec = true;
+
+			specInfo.mapEntryCount = static_cast<std::uint32_t>(specMapEntries.size());
+			specInfo.pMapEntries = specMapEntries.data();
+			specInfo.dataSize = specValues.size() * sizeof(std::int32_t);
+			specInfo.pData = specValues.data();
+		}
+
 		VkComputePipelineCreateInfo info{};
 		info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
 		info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
 		info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
 		info.stage.module = compute_shader;
 		info.stage.pName = "main";
+		info.stage.pSpecializationInfo = hasSpec ? &specInfo : nullptr;
 		info.layout = _global_pipeline_layout;	// 与图形管线同一套 set0/set1
 		VkPipeline pipeline = VK_NULL_HANDLE;
 		if (VkResult r = vkCreateComputePipelines(_device, VK_NULL_HANDLE, 1, &info, nullptr, &pipeline))
@@ -1177,18 +1223,18 @@ namespace INVENT
 		return pipeline;
 	}
 
-	VkShaderModule IVulkanBase::CreateShaderMoudle(const std::string& path)
+	VkShaderModule IVulkanBase::CreateShaderMoudleFromMemory(const void* code, size_t code_size)
 	{
-		std::vector<char> shaderCode;
-		if (!IEngineTools::ReadFile(path, shaderCode))
+		if (code == nullptr || code_size == 0 || (code_size % 4) != 0)
 		{
+			INVENT_LOG_ERROR("[VulkanBase] Invalid shader code data!");
 			return VK_NULL_HANDLE;
 		}
 
 		VkShaderModuleCreateInfo createInfo{};
 		createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-		createInfo.codeSize = shaderCode.size();
-		createInfo.pCode = reinterpret_cast<const uint32_t*>(shaderCode.data());
+		createInfo.codeSize = code_size;
+		createInfo.pCode = reinterpret_cast<const uint32_t*>(code);
 
 		VkShaderModule shaderMoudle;
 		if (VkResult result = vkCreateShaderModule(_device, &createInfo, nullptr, &shaderMoudle))
@@ -1198,6 +1244,17 @@ namespace INVENT
 		}
 
 		return shaderMoudle;
+	}
+
+	VkShaderModule IVulkanBase::CreateShaderMoudle(const std::string& path)
+	{
+		std::vector<char> shaderCode;
+		if (!IEngineTools::ReadFile(path, shaderCode))
+		{
+			return VK_NULL_HANDLE;
+		}
+
+		return CreateShaderMoudleFromMemory(shaderCode.data(), shaderCode.size());
 	}
 
 	void IVulkanBase::DestroyShaderMoudle(VkShaderModule shader_moudle)

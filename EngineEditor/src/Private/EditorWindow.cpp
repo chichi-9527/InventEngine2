@@ -54,6 +54,7 @@ namespace Editor
     static std::vector<ImTextureID> ScenceTextureIDs;
     static ImGuiContext* ImguiContext = nullptr;
     static ImVec2 lastSize = { 0, 0 };
+    static bool IsHasFrame{ false };
 
     static void CopyImDrawData(ImDrawData*& dst, const ImDrawData* src)
     {
@@ -166,12 +167,17 @@ bool EditorWindow::Start()
     INVENT::IRenderThreadBase::Instance().SetImguiNewFrameFunc(
         []() {
             ImGui::SetCurrentContext(Editor::ImguiContext);
+            if (Editor::IsHasFrame)
+            {
+                ImGui::EndFrame();
+            }
 
             ImGui_ImplVulkan_NewFrame();
             auto& engine = INVENT::IEngine::Instatnce();
             ImGui::GetIO().DisplaySize = ImVec2(static_cast<float>(engine.GetWindowWidth()), static_cast<float>(engine.GetWindowHeight()));
 
             ImGui::NewFrame();
+            Editor::IsHasFrame = true;
         }
     );
     INVENT::IRenderThreadBase::Instance().SetImguiEndFrameAndFetchDataFunc(
@@ -306,6 +312,8 @@ bool EditorWindow::Start()
         Terminate();
         return false;
     }
+
+    glfwShowWindow(_glfw_window);
 
     if (!LoadGame())
     {

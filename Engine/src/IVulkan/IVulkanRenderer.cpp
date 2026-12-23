@@ -10,6 +10,10 @@
 #include "IEngine.h"
 #include "IEngineTools.h"
 #include "IMemPool/IMemPool.h"
+#include "IVulkan/IPipelineManager.h"
+#include "IThread/IThreadPool.h"
+
+#include <SlangShaderCompiler.h>
 
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include <glm/gtc/matrix_inverse.hpp>
@@ -66,9 +70,13 @@ namespace INVENT
 	constexpr const char* TestFeedbackCSPath = "Config/Shaders/SPV/TestMipFeedback.slang.comp.spv";
 	constexpr const char* TestTexturePath = "Config/EngineAssets/image/test.png.dds";
 
-	constexpr const char* MainMeshVSPath = "Config/Shaders/SPV/MainMesh.vert.spv";
+	/*constexpr const char* MainMeshVSPath = "Config/Shaders/SPV/MainMesh.vert.spv";
 	constexpr const char* MainMeshFSPath = "Config/Shaders/SPV/MainMesh.frag.spv";
-	constexpr const char* GeneralCSPath = "Config/Shaders/SPV/GeneralCompute.comp.spv";
+	constexpr const char* GeneralCSPath = "Config/Shaders/SPV/GeneralCompute.comp.spv";*/
+	constexpr const char* MainMeshVSPath = "Config/Shaders/Compiled/MainMesh.vert.spv";
+	constexpr const char* MainMeshFSPath = "Config/Shaders/Compiled/MainMesh.frag.spv";
+	constexpr const char* GeneralCSPath = "Config/Shaders/Compiled/GeneralCompute.comp.spv";
+
 	constexpr const char* ObjectIDGetCSPath = "Config/Shaders/SPV/ObjectIDGet.comp.spv";
 
 	// 后处理 (默认什么都不做: 主场景离屏颜色原样输出)
@@ -101,11 +109,12 @@ namespace INVENT
 			return false;
 		}
 
-		// 管理器 (顺序: 纹理 -> 材质 -> 顶点索引 -> 实例)
+		// 管理器 (顺序: 纹理 -> 材质 -> 顶点索引 -> 实例 -> 管线)
 		if (!IVulkanTexture2DManagement::Instance().Init() ||
 			!IVulkanGlobalMaterial::Instance().Init() ||
 			!IVulkanGlobalVerticesIndices::Instance().Init() ||
-			!InstanceBuffer::Instance().Init())
+			!InstanceBuffer::Instance().Init() ||
+			!IPipelineManager::Instance().Init())
 		{
 			return false;
 		}
@@ -132,6 +141,7 @@ namespace INVENT
 		if (!_init_buffers() ||
 			!_init_descriptor_sets() ||
 			!_init_frames() ||
+			!_init_base_pipelines() ||
 			!_init_pipelines() ||
 			!_init_test_resources())
 		{
@@ -573,63 +583,38 @@ namespace INVENT
 		return true;
 	}
 
-	bool IVulkanRenderer::_is_pipeline_ok(IRendererPipelineType pipeline, const IRendererPipelineType* pre, std::uint32_t pre_count)
-	{
-		if (_pipelines[pipeline] == VK_NULL_HANDLE)
-			return false;
-		if (pre == nullptr || pre_count == 0) return true;
-
-		for (std::uint32_t i = 0; i < pre_count; ++i)
-		{
-			if (_pipelines[pre[i]] == VK_NULL_HANDLE) return false;
-		}
-		return true;
-	}
-
 	void IVulkanRenderer::_update_pipelines()
 	{
-		std::vector<std::pair<IRendererPipelineType, VkPipeline>> pending;
-		{
-			std::lock_guard<std::mutex> lock(_pipelines_updates_mutex);
-			if (_pipelines_updates.empty()) return;
-			pending.swap(_pipelines_updates);
-		}
-		
-		for (auto& [type, pipeline] : pending)
-		{
-			auto& currentP = _pipelines[type];
-			if (currentP != pipeline)
-			{
-				if (currentP != VK_NULL_HANDLE)
-					FramePipelineDestroyRing[_destroy_cursor].push_back(currentP);
-				currentP = pipeline;
-			}
-		}
+		IPipelineManager::Instance().Flush();
 
 		// judge main renderer ready
-		IRendererPipelineType mainNeed[] = { 
-			IRendererPipelineType::PipelineComputeGeneral,
-			IRendererPipelineType::PipelineComputeReturnObjectID
+		PipelineType mainNeed[] = { 
+			PipelineType::CullCompute,
+			PipelineType::ReturnObjectIDComoute
 		};
-		if (_is_pipeline_ok(IRendererPipelineType::PipelineMainOpaque,
-			mainNeed,
-			sizeof(mainNeed) / sizeof(IRendererPipelineType)))
+		if (IPipelineManager::Instance()._get_flows()[static_cast<size_t>(_default_flow_handle)]
+			.IsPipelineOk(PipelineType::OpaqueGeometry,
+				mainNeed,
+				sizeof(mainNeed) / sizeof(PipelineType)))
 		{
 			_is_main_renderer_ready = 1;
-
-			// judge post processing ready
-			if (_is_pipeline_ok(IRendererPipelineType::PipelinePostProcessing, nullptr, 0))
-			{
-				_is_post_processing_renderer_ready = 1;
-			}
-			else
-			{
-				_is_post_processing_renderer_ready = 0;
-			}
 		}
 		else
 		{
 			_is_main_renderer_ready = 0;
+		}
+
+		std::vector<VkPipeline> pending;
+		{
+			std::lock_guard<std::mutex> lock(_pipelines_destroy_mutex);
+			if (_pipeline_destroy_queue.empty()) return;
+			pending.swap(_pipeline_destroy_queue);
+		}
+
+		for (auto pipeline : pending)
+		{
+			if (pipeline != VK_NULL_HANDLE)
+				FramePipelineDestroyRing[_destroy_cursor].push_back(pipeline);
 		}
 
 	}
@@ -676,8 +661,82 @@ namespace INVENT
 		return true;
 	}
 
+	bool IVulkanRenderer::_init_base_pipelines()
+	{
+		if (auto res = ShaderCompiler::Init(); res != ShaderCompiler::CompilerResult::Success)
+		{
+			INVENT_LOG_ERROR(std::format("[IVulkanRenderer] {}", ShaderCompiler::GetLastErrorMessage()));
+			return false;
+		}
+
+		ShaderCompiler::SessionCreateInfo sInfo{};
+		sInfo.targets = ShaderCompiler::SPV | ShaderCompiler::GLSL;
+		sInfo.matrixLayout = ShaderCompiler::MatrixLayout::ColumnMajor;
+		sInfo.compilerOptions.warningsAsErrors = false;
+
+		auto sHandle = ShaderCompiler::CreateSession(sInfo);
+		if (sHandle == ShaderCompiler::SessionHandleInvalid)
+		{
+			INVENT_LOG_ERROR(ShaderCompiler::GetLastErrorMessage());
+			return false;
+		}
+
+		// main mesh vert
+		{
+			ShaderCompiler::CompileInfo cInfo{};
+			cInfo.type = ShaderCompiler::ShaderType::Vert;
+			cInfo.outName = "MainMesh.vert";
+			cInfo.outPath = "Config/Shaders/Compiled";
+			cInfo.srcPath = "Config/Shaders/Slang/MainMesh.slang";
+			cInfo.entryPoint = "VSMain";
+
+			if (auto res = ShaderCompiler::Compile(sHandle, cInfo); res != ShaderCompiler::CompilerResult::Success)
+			{
+				INVENT_LOG_ERROR(std::format("[IVulkanRenderer] {}", ShaderCompiler::GetLastErrorMessage()));
+				return false;
+			}
+		}
+		// main mesh frag
+		{
+			ShaderCompiler::CompileInfo cInfo{};
+			cInfo.type = ShaderCompiler::ShaderType::Frag;
+			cInfo.outName = "MainMesh.frag";
+			cInfo.outPath = "Config/Shaders/Compiled";
+			cInfo.srcPath = "Config/Shaders/Slang/MainMesh.slang";
+			cInfo.entryPoint = "FSMain";
+
+			if (auto res = ShaderCompiler::Compile(sHandle, cInfo); res != ShaderCompiler::CompilerResult::Success)
+			{
+				INVENT_LOG_ERROR(std::format("[IVulkanRenderer] {}", ShaderCompiler::GetLastErrorMessage()));
+				return false;
+			}
+		}
+		// general cs
+		{
+			ShaderCompiler::CompileInfo cInfo{};
+			cInfo.type = ShaderCompiler::ShaderType::Compute;
+			cInfo.outName = "GeneralCompute.comp";
+			cInfo.outPath = "Config/Shaders/Compiled";
+			cInfo.srcPath = "Config/Shaders/Slang/GeneralCompute.slang";
+			cInfo.entryPoint = "CSMain";
+
+			if (auto res = ShaderCompiler::Compile(sHandle, cInfo); res != ShaderCompiler::CompilerResult::Success)
+			{
+				INVENT_LOG_ERROR(std::format("[IVulkanRenderer] {}", ShaderCompiler::GetLastErrorMessage()));
+				return false;
+			}
+		}
+
+		return true;
+	}
+
 	bool IVulkanRenderer::_init_pipelines()
 	{
+		_pipeline_compile_thread = new IThreadPool();
+
+		auto& pipelineManager = IPipelineManager::Instance();
+		_default_flow_handle = pipelineManager.CreateFlow("default");
+
 		auto& base = IVulkanBase::Base();
 		auto vs = base.CreateShaderMoudle(MainMeshVSPath);
 		auto fs = base.CreateShaderMoudle(MainMeshFSPath);
@@ -856,12 +915,16 @@ namespace INVENT
 		cfg.CullMode = VK_CULL_MODE_NONE;
 		auto mainOpaquePipeline = base.CreateGraphicsPipeline(cfg);
 		if (mainOpaquePipeline == VK_NULL_HANDLE) return false;
-		UpdatePipeline(IRendererPipelineType::PipelineMainOpaque, mainOpaquePipeline);
+
+		auto mainOpaquePipelineHandle = pipelineManager.AddPipeline(mainOpaquePipeline);
+		pipelineManager.UpdateFlowBasePipeline(_default_flow_handle, PipelineType::OpaqueGeometry, mainOpaquePipelineHandle);
 
 		// 反馈计算管线 (全局 layout: set0)
 		auto computeGeneralPipeline = base.CreateComputePipeline(cs);
 		if (computeGeneralPipeline == VK_NULL_HANDLE) return false;
-		UpdatePipeline(IRendererPipelineType::PipelineComputeGeneral, computeGeneralPipeline);
+
+		auto computeGeneralPipelineHandle = pipelineManager.AddPipeline(computeGeneralPipeline);
+		pipelineManager.UpdateFlowBasePipeline(_default_flow_handle, PipelineType::CullCompute, computeGeneralPipelineHandle);
 
 		// ObjectID 拾取计算管线
 		{
@@ -874,7 +937,9 @@ namespace INVENT
 			auto ObjectIDComputePipeline = base.CreateComputePipeline(csObj);
 			base.DestroyShaderMoudle(csObj);
 			if (ObjectIDComputePipeline == VK_NULL_HANDLE) return false;
-			UpdatePipeline(IRendererPipelineType::PipelineComputeReturnObjectID, ObjectIDComputePipeline);
+
+			auto ObjectIDComputePipelineHandle = pipelineManager.AddPipeline(ObjectIDComputePipeline);
+			pipelineManager.UpdateFlowBasePipeline(_default_flow_handle, PipelineType::ReturnObjectIDComoute, ObjectIDComputePipelineHandle);
 		}
 
 		// post process 后期处理管线
@@ -907,7 +972,8 @@ namespace INVENT
 				}
 				else
 				{
-					UpdatePipeline(IRendererPipelineType::PipelinePostProcessing, postPipeline);
+					auto postPipelineHandle = pipelineManager.AddPipeline(postPipeline);
+					pipelineManager.UpdateFlowPostProcesses(_default_flow_handle, { postPipelineHandle });
 				}
 			}
 			if (postVS != VK_NULL_HANDLE) base.DestroyShaderMoudle(postVS);
@@ -1082,8 +1148,16 @@ namespace INVENT
 
 	void IVulkanRenderer::RenderFrame(std::uint32_t frameindex)
 	{
+		if (!IPipelineManager::Instance()._get_flows()[static_cast<size_t>(_default_flow_handle)]
+			.IsPipelineOk(PipelineType::CullCompute,
+				nullptr,
+				0))
+		{
+			_frame_skipped = true;
+		}
 		if (_frame_skipped) return;
 
+		auto& pipelineManager = IPipelineManager::Instance();
 		auto& base = IVulkanBase::Base();
 		auto& texMgmt = IVulkanTexture2DManagement::Instance();
 		VkCommandBuffer cmd = _command_buffers[frameindex];
@@ -1136,8 +1210,11 @@ namespace INVENT
 		texMgmt.ResetMipFeedback(cmd, frameindex);		// fill 0xFF + transfer->compute 屏障
 		vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
 			base.GetVkPipelineLayout(), 0, 1, &_set0[frameindex], 0, nullptr);
-		vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
-			_pipelines[IRendererPipelineType::PipelineComputeGeneral]);
+		{
+			auto& pipelineHandle = pipelineManager._get_flows()[static_cast<size_t>(_default_flow_handle)].BasePipelines[static_cast<size_t>(PipelineType::CullCompute)];
+			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+				pipelineManager._get_pipelines()[pipelineHandle.Handle].second->Pipeline);
+		}
 		// 传入 Push Constants
 		pushConstants.BatchID = 0;
 		pushConstants.DrawObjectIndexOffset = 0;
@@ -1177,8 +1254,11 @@ namespace INVENT
 			VkDescriptorSet sets[2] = { _set0[frameindex], base.GetGlobalBindlessDescriptorSet() };
 
 			// ---- 6.1 主场景几何 pass (动态渲染) ----
-			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-				_pipelines[IRendererPipelineType::PipelineMainOpaque]);
+			{
+				auto& pipelineHandle = pipelineManager._get_flows()[static_cast<size_t>(_default_flow_handle)].BasePipelines[static_cast<size_t>(PipelineType::OpaqueGeometry)];
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+					pipelineManager._get_pipelines()[pipelineHandle.Handle].second->Pipeline);
+			}
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 				base.GetVkPipelineLayout(), 0, 2, sets, 0, nullptr);
 
@@ -1256,13 +1336,16 @@ namespace INVENT
 				VK_ACCESS_2_SHADER_READ_BIT);
 
 			// ---- 6.2 ObjectID 拾取计算着色器 (必须在本帧几何之后, 采样本帧的 objectID / 深度) ----
-			vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
-				_pipelines[IRendererPipelineType::PipelineComputeReturnObjectID]);
+			{
+				auto& pipelineHandle = pipelineManager._get_flows()[static_cast<size_t>(_default_flow_handle)].BasePipelines[static_cast<size_t>(PipelineType::ReturnObjectIDComoute)];
+				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
+					pipelineManager._get_pipelines()[pipelineHandle.Handle].second->Pipeline);
+			}
 			vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE,
 				base.GetVkPipelineLayout(), 0, 2, sets, 0, nullptr);
 			vkCmdDispatch(cmd, 1, 1, 1);
 
-			// ---- 6.3 后处理 ----
+			// ---- 6.3 后处理 目前 _is_post_processing_renderer_ready 永远等于 0 ----
 			if (_is_post_processing_renderer_ready != 0)
 			{
 				// 后处理输出目标:
@@ -1279,8 +1362,8 @@ namespace INVENT
 					VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
 					VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
 
-				vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
-					_pipelines[IRendererPipelineType::PipelinePostProcessing]);
+				/*vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+					_pipelines[IRendererPipelineType::PipelinePostProcessing]);*/
 				vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
 					base.GetVkPipelineLayout(), 0, 2, sets, 0, nullptr);
 
@@ -1454,12 +1537,10 @@ namespace INVENT
 
 	}
 
-	void IVulkanRenderer::UpdatePipeline(IRendererPipelineType type, VkPipeline pipeline)
+	void IVulkanRenderer::DestroyPipeline(VkPipeline pipeline)
 	{
-		assert(static_cast<std::size_t>(type) < _pipelines.size());
-
-		std::lock_guard<std::mutex> lock(_pipelines_updates_mutex);
-		_pipelines_updates.emplace_back(type, pipeline);
+		std::lock_guard<std::mutex> lock(_pipelines_destroy_mutex);
+		_pipeline_destroy_queue.push_back(pipeline);
 	}
 
 	void IVulkanRenderer::SetMainRTExtent(std::uint32_t width, std::uint32_t height)
@@ -1505,6 +1586,7 @@ namespace INVENT
 
 	void IVulkanRenderer::Shutdown()
 	{
+		IPipelineManager::Instance().Clear();
 		_clear();
 		InstanceBuffer::Instance().Destroy();
 		IVulkanGlobalVerticesIndices::Instance().Destroy();
@@ -1513,8 +1595,17 @@ namespace INVENT
 		IVulkanTexture2DManagement::Instance().Terminate();
 	}
 
+	void IVulkanRenderer::StartCompileThread()
+	{
+		_pipeline_compile_thread->Start();
+	}
+
 	void IVulkanRenderer::_clear()
 	{
+		if (_pipeline_compile_thread)
+			_pipeline_compile_thread->Shutdown();
+		ShaderCompiler::Clear();
+
 		auto& base = IVulkanBase::Base();
 		auto device = base.GetDevice();
 		if (device == VK_NULL_HANDLE) return;
@@ -1524,7 +1615,7 @@ namespace INVENT
 			vkDeviceWaitIdle(device);
 		}
 
-		for (auto& pipeline : _pipelines)
+		for (auto& pipeline : _pipeline_destroy_queue)
 		{
 			if (pipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, pipeline, nullptr);
 			pipeline = VK_NULL_HANDLE;

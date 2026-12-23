@@ -49,6 +49,7 @@ namespace INVENT
 	enum class PipelineType : std::uint32_t
 	{
 		CullCompute = 0,		// 视锥剔除 CS
+		ReturnObjectIDComoute,	// 鼠标反馈 CS
 		OpaqueGeometry,			// 通用不透明
 		TerrainGeometry,		// 地形（高度图
 		MaskedGeometry,			// 镂空植被
@@ -72,7 +73,7 @@ namespace INVENT
 			PostProcesses.reserve(2);
 		}
 
-		bool IsPipelineOk(PipelineType pipeline, const PipelineType* pre, std::uint32_t pre_count);
+		bool IsPipelineOk(PipelineType pipeline, const PipelineType* pre, std::uint32_t pre_count) const;
 	};
 
 	class IPipelineManager
@@ -84,6 +85,8 @@ namespace INVENT
 			PipelineHandle h{};
 			IPipelineManager* manager = nullptr;
 			VkPipeline Pipeline = VK_NULL_HANDLE;
+
+			~funcPipelinePackage() = default;
 		};
 		struct funcFlowPackage1
 		{
@@ -91,12 +94,16 @@ namespace INVENT
 			IPipelineManager* manager = nullptr;
 			PipelineType type;
 			PipelineHandle p_handle;
+
+			~funcFlowPackage1() = default;
 		};
 		struct funcFlowPackage2
 		{
 			PipelineFlowHandle h{ PIPELINE_MANAGER_HANDLE_INVALID };
 			IPipelineManager* manager = nullptr;
 			std::vector<PipelineHandle> p_handles;
+
+			~funcFlowPackage2() = default;
 		};
 
 		IPipelineManager() = default;

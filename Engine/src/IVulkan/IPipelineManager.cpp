@@ -56,7 +56,7 @@ namespace INVENT
 			_pipelines.resize((size_t)h.Handle + 1);
 		}
 
-		funcPipelinePackage* ptr = reinterpret_cast<funcPipelinePackage*>(EngineAllocator::Allocate(sizeof(funcPipelinePackage)));
+		funcPipelinePackage* ptr = ::new(EngineAllocator::Allocate(sizeof(funcPipelinePackage))) funcPipelinePackage{};
 		ptr->h = h;
 		ptr->manager = this;
 		ptr->Pipeline = pipeline;
@@ -66,6 +66,7 @@ namespace INVENT
 			pair.first = ptr->h.Version;
 			pair.second = std::make_unique<VulkanPipelineObject>(ptr->Pipeline);
 
+			ptr->~funcPipelinePackage();
 			EngineAllocator::Deallocate(ptr);
 			});
 
@@ -77,7 +78,7 @@ namespace INVENT
 	{
 		if (!handle.IsValid()) return;
 
-		funcPipelinePackage* ptr = reinterpret_cast<funcPipelinePackage*>(EngineAllocator::Allocate(sizeof(funcPipelinePackage)));
+		funcPipelinePackage* ptr = ::new(EngineAllocator::Allocate(sizeof(funcPipelinePackage))) funcPipelinePackage{};
 		ptr->h = handle;
 		ptr->manager = this;
 		ptr->Pipeline = pipeline;
@@ -89,6 +90,7 @@ namespace INVENT
 			pair.first = ptr->h.Version;
 			pair.second = std::make_unique<VulkanPipelineObject>(ptr->Pipeline);
 
+			ptr->~funcPipelinePackage();
 			EngineAllocator::Deallocate(ptr);
 			});
 	}
@@ -97,7 +99,7 @@ namespace INVENT
 	{
 		if (!handle.IsValid()) return;
 
-		funcPipelinePackage* ptr = reinterpret_cast<funcPipelinePackage*>(EngineAllocator::Allocate(sizeof(funcPipelinePackage)));
+		funcPipelinePackage* ptr = ::new(EngineAllocator::Allocate(sizeof(funcPipelinePackage))) funcPipelinePackage{};
 		ptr->h = handle;
 		ptr->manager = this;
 
@@ -110,6 +112,7 @@ namespace INVENT
 
 			ptr->manager->_pipeline_free_handles.push_back(ptr->h);
 
+			ptr->~funcPipelinePackage();
 			EngineAllocator::Deallocate(ptr);
 			});
 	}
@@ -155,7 +158,7 @@ namespace INVENT
 		if (static_cast<std::uint32_t>(type) > static_cast<std::uint32_t>(PipelineType::PipelineTypeCount)) return;
 		std::lock_guard<std::mutex> lock(_buffer_mutex);
 
-		funcFlowPackage1* ptr = reinterpret_cast<funcFlowPackage1*>(EngineAllocator::Allocate(sizeof(funcFlowPackage1)));
+		funcFlowPackage1* ptr = ::new(EngineAllocator::Allocate(sizeof(funcFlowPackage1))) funcFlowPackage1{};
 		ptr->h = f_handle;
 		ptr->manager = this;
 		ptr->p_handle = p_handle;
@@ -165,24 +168,26 @@ namespace INVENT
 			auto& flow = ptr->manager->_flows[ptr->h];
 			flow.BasePipelines[static_cast<size_t>(ptr->type)] = ptr->p_handle;
 
+			ptr->~funcFlowPackage1();
 			EngineAllocator::Deallocate(ptr);
 			});
 	}
 
-	void IPipelineManager::UpdateFlowPostProcesses(PipelineFlowHandle f_handle, const std::vector<PipelineHandle>&p_handles)
+	void IPipelineManager::UpdateFlowPostProcesses(PipelineFlowHandle f_handle, const std::vector<PipelineHandle>& p_handles)
 	{
 		if (f_handle == PIPELINE_MANAGER_HANDLE_INVALID) return;
 		std::lock_guard<std::mutex> lock(_buffer_mutex);
 
-		funcFlowPackage2* ptr = reinterpret_cast<funcFlowPackage2*>(EngineAllocator::Allocate(sizeof(funcFlowPackage2)));
+		funcFlowPackage2* ptr = ::new(EngineAllocator::Allocate(sizeof(funcFlowPackage2))) funcFlowPackage2{};
 		ptr->h = f_handle;
 		ptr->manager = this;
-		ptr->p_handles = std::move(p_handles);
+		ptr->p_handles = p_handles;
 
 		_pipeline_or_flow_update_buffer.emplace_back([ptr]() {
 			auto& flow = ptr->manager->_flows[ptr->h];
 			flow.PostProcesses = std::move(ptr->p_handles);
 
+			ptr->~funcFlowPackage2();
 			EngineAllocator::Deallocate(ptr);
 			});
 	}
@@ -219,7 +224,7 @@ namespace INVENT
 		}
 	}
 
-	bool RenderPipelineFlow::IsPipelineOk(PipelineType pipeline, const PipelineType* pre, std::uint32_t pre_count)
+	bool RenderPipelineFlow::IsPipelineOk(PipelineType pipeline, const PipelineType* pre, std::uint32_t pre_count) const
 	{
 		if (static_cast<std::uint32_t>(pipeline) >= static_cast<std::uint32_t>(PipelineType::PipelineTypeCount))
 			return false;

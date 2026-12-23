@@ -97,7 +97,8 @@ namespace INVENT
 		};
 		struct SpecializationData
 		{
-			int BlendMode = 0;   // 對應 Slang 中的 BLEND_MODE
+			std::uint32_t ConstntID{ 0 };
+			std::int32_t Value{ 0 };
 		};
 		struct GraphicsPipelineConfig
 		{
@@ -105,8 +106,7 @@ namespace INVENT
 			VkShaderModule FragmentShader = VK_NULL_HANDLE;
 
 			ModelBlendMode BlendMode = ModelBlendMode::Opaque;
-			SpecializationData SpecData = {};
-			uint32_t SpecCount = 1;
+			std::vector<std::pair<std::uint32_t, std::int32_t>> SpecDatas;
 
 			// vulkan >= 1.3
 			VkFormat ColorAttachmentFormat = VK_FORMAT_UNDEFINED;
@@ -118,7 +118,8 @@ namespace INVENT
 
 		};
 		VkPipeline CreateGraphicsPipeline(const GraphicsPipelineConfig& config);
-		VkPipeline CreateComputePipeline(VkShaderModule compute_shader);
+		VkPipeline CreateComputePipeline(VkShaderModule compute_shader, const std::vector<std::pair<std::uint32_t, std::int32_t>>& SpecDatas = {});
+		VkShaderModule CreateShaderMoudleFromMemory(const void* code, size_t code_size);
 		VkShaderModule CreateShaderMoudle(const std::string& path);
 		void DestroyShaderMoudle(VkShaderModule shader_moudle);
 		VkDeviceAddress GetBufferDeviceAddress(VkBuffer buffer);
